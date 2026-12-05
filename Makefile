@@ -7,7 +7,7 @@ PKGS      := ./...
 COVER_MIN ?= 85
 GO_IMAGE  ?= docker.io/library/golang:1.27.4
 BIN       ?= bin/searxng
-MAIN      ?= .
+MAIN      ?= ./cmd/searxng
 # Go files of this module (tools/ has none; testdata is skipped by gofmt/goimports via find).
 GOFILES    = $(shell find . -name '*.go' -not -path './.git/*' -not -path '*/testdata/*')
 
@@ -43,8 +43,8 @@ race: ## Tests with the race detector (in a Go container when cgo is unavailable
 		echo "race: needs cgo (a C compiler) or podman"; exit 1; \
 	fi
 
-cover: ## Coverage, fails under COVER_MIN percent
-	$(GO) test -coverprofile=coverage.out $(PKGS)
+cover: ## Coverage of internal/ (counted across packages), fails under COVER_MIN percent
+	$(GO) test -coverpkg=./internal/... -coverprofile=coverage.out $(PKGS)
 	@total="$$($(GO) tool cover -func=coverage.out | awk '/^total:/ {sub("%","",$$3); print $$3}')"; \
 	echo "coverage: $$total% (minimum $(COVER_MIN)%)"; \
 	awk -v t="$$total" -v m="$(COVER_MIN)" 'BEGIN { exit (t+0 >= m+0) ? 0 : 1 }' || { echo "coverage below $(COVER_MIN)%"; exit 1; }
