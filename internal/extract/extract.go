@@ -56,6 +56,7 @@ func Extract(body []byte, contentType, finalURL string) (*Page, error) {
 		if !bytes.HasPrefix(body, []byte("%PDF-")) {
 			return nil, fmt.Errorf("content declared as PDF is not a PDF")
 		}
+		return extractPDF(body)
 	}
 	return nil, fmt.Errorf("unsupported content type %s", mt)
 }

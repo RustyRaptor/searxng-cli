@@ -6,6 +6,7 @@ toolchain go1.27.4
 
 require (
 	codeberg.org/readeck/go-readability/v2 v2.1.3
+	github.com/ledongthuc/pdf v0.0.0-20261125152515-e8918f005efa
 	golang.org/x/net v0.62.0
 )
 
