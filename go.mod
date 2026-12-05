@@ -2,6 +2,8 @@ module github.com/RustyRaptor/searxng-cli
 
 go 1.27.0
 
+toolchain go1.27.4
+
 require (
 	codeberg.org/readeck/go-readability/v2 v2.1.3
 	golang.org/x/net v0.62.0

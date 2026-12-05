@@ -6,7 +6,7 @@ The executable is named `searxng`. It runs without Python, Node.js, or a backgro
 
 ## Build and install
 
-Requires Go 1.27 or newer to build. The resulting binary needs no Go toolchain at runtime.
+Requires Go 1.27.4 or newer to build. The resulting binary needs no Go toolchain at runtime.
 
 ```sh
 git clone https://github.com/RustyRaptor/searxng-cli.git
@@ -105,10 +105,13 @@ The skill assumes `searxng` is on PATH and `SEARXNG_URL` is configured. Read com
 ## Development
 
 ```sh
-go test ./... -cover
-go vet ./...
-gofmt -w main.go main_test.go
+make check   # everything CI runs: gofmt, goimports, go vet, staticcheck, govulncheck, tests, race, coverage >= 85 %
+make fmt     # fix formatting
+make build   # static binary in bin/searxng
+make help    # all targets
 ```
+
+Requires Go 1.27.4 or newer (`go.mod` pins `toolchain go1.27.4`; the `go` command downloads it if needed) and `make`. The analyzers are pinned in `tools/go.mod` and run with `go tool -modfile=tools/go.mod <tool>`, so no global installs are needed. The race detector needs cgo; without a C compiler, `make race` runs it in the `golang:1.27.4` container with Podman. Agent and contributor rules: [AGENTS.md](AGENTS.md).
 
 Developed with the Superpowers test-driven-development workflow: first observe each behavior test fail, implement the smallest working change, then rerun the full suite. Tests use real local HTTP servers and temporary files; they need no external service or secrets. They cover search encoding/filtering, result projection, server/decode failures, invalid input, readable links and tables, Unicode truncation, private output files, symlink refusal, instance selection, help/version, and oversized responses.
 
