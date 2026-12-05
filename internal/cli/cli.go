@@ -10,7 +10,9 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/RustyRaptor/searxng-cli/internal/doc"
 	"github.com/RustyRaptor/searxng-cli/internal/extract"
 	"github.com/RustyRaptor/searxng-cli/internal/fetch"
 	"github.com/RustyRaptor/searxng-cli/internal/output"
@@ -21,17 +23,32 @@ import (
 var Version = "dev"
 
 const usage = `Usage: searxng [--url URL] [--output FILE] search QUERY [options]
-       searxng [--output FILE] read URL [--max-chars N]
+       searxng [--output FILE] read URL [--outline | --section X] [--offset N] [--max-chars N]
 Search options: --limit 5 (1..100), --page 1, --language en,
                 --time-range day|month|year, --safesearch 0|1|2
-Read options: --max-chars 12000
+Read options: --max-chars 12000 (Unicode characters per call)
+              --outline       headings only: index, level, text, offset, length
+              --section X     one section: outline index or heading text
+              --offset N      start at character N; when more text remains,
+                              next_offset is the value for the next call
 Global: --url (or SEARXNG_URL; default http://localhost:8080), --output, --version
 Flags may appear before or after the query. Use -- before dash-prefixed queries.
 Success JSON goes to stdout; failures return JSON on stderr and exit 1.`
 
 type options struct {
-	base, language, timeRange, safe, output string
-	limit, page, maxChars                   int
+	base, language, timeRange, safe, output, section string
+	limit, page, maxChars, offset                    int
+	outline                                          bool
+}
+
+// isBool reports whether arg names a boolean flag, which takes no value.
+func isBool(fs *flag.FlagSet, arg string) bool {
+	f := fs.Lookup(strings.TrimLeft(arg, "-"))
+	if f == nil {
+		return false
+	}
+	b, ok := f.Value.(interface{ IsBoolFlag() bool })
+	return ok && b.IsBoolFlag()
 }
 
 // Run executes a single command without changing process-global state.
@@ -109,6 +126,9 @@ func parse(args []string) (options, []string, error) {
 	fs.StringVar(&o.timeRange, "time-range", "", "day, month, or year")
 	fs.StringVar(&o.safe, "safesearch", "0", "0, 1, or 2")
 	fs.IntVar(&o.maxChars, "max-chars", 12000, "Maximum extracted Unicode characters")
+	fs.BoolVar(&o.outline, "outline", false, "Return only the heading outline")
+	fs.StringVar(&o.section, "section", "", "Return one section (outline index or heading text)")
+	fs.IntVar(&o.offset, "offset", 0, "Start at this character offset")
 	var flags, positionals []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -118,7 +138,7 @@ func parse(args []string) (options, []string, error) {
 		}
 		if strings.HasPrefix(a, "-") {
 			flags = append(flags, a)
-			if !strings.Contains(a, "=") && a != "--help" && a != "-h" && i+1 < len(args) {
+			if !strings.Contains(a, "=") && a != "--help" && a != "-h" && !isBool(fs, a) && i+1 < len(args) {
 				i++
 				flags = append(flags, args[i])
 			}
@@ -133,8 +153,8 @@ func parse(args []string) (options, []string, error) {
 	if len(pos) != 2 || (pos[0] != "search" && pos[0] != "read") {
 		return o, nil, fmt.Errorf("expected search QUERY or read URL")
 	}
-	if o.limit < 1 || o.limit > 100 || o.page < 1 || o.maxChars < 1 {
-		return o, nil, fmt.Errorf("limit must be 1..100; page and max-chars must be positive")
+	if o.limit < 1 || o.limit > 100 || o.page < 1 || o.maxChars < 1 || o.offset < 0 {
+		return o, nil, fmt.Errorf("limit must be 1..100; page and max-chars must be positive; offset must not be negative")
 	}
 	if o.timeRange != "" && o.timeRange != "day" && o.timeRange != "month" && o.timeRange != "year" {
 		return o, nil, fmt.Errorf("invalid time-range")
@@ -167,13 +187,30 @@ func read(o options, target string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	text := page.Text
-	runes := []rune(text)
-	truncated := len(runes) > o.maxChars
-	if truncated {
-		text = string(runes[:o.maxChars])
+	d := doc.New(page.Text)
+	result := map[string]any{"url": resp.FinalURL, "requested_url": target, "chars_total": utf8.RuneCountInString(d.Text)}
+	switch {
+	case o.outline:
+		result["outline"] = append([]doc.Heading{}, d.Headings...)
+	default:
+		text := d.Text
+		if o.section != "" {
+			h, sectionText, err := d.Section(o.section)
+			if err != nil {
+				return nil, err
+			}
+			text = sectionText
+			result["section"] = map[string]any{"index": h.Index, "level": h.Level, "text": h.Text}
+		}
+		window, next, err := doc.Window(text, o.offset, o.maxChars)
+		if err != nil {
+			return nil, err
+		}
+		result["text"], result["truncated"] = window, next != 0
+		if next != 0 {
+			result["next_offset"] = next
+		}
 	}
-	result := map[string]any{"url": resp.FinalURL, "requested_url": target, "text": text, "truncated": truncated, "chars_total": len(runes)}
 	fields := map[string]string{
 		"title": page.Title, "byline": page.Byline, "site_name": page.SiteName,
 		"canonical_url": page.CanonicalURL, "content_type": extract.MediaType(resp.ContentType),
