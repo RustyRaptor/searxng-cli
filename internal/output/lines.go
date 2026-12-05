@@ -61,6 +61,7 @@ func searchLines(b *strings.Builder, doc map[string]any) {
 	if failed := list(doc["failed_pages"]); len(failed) > 0 {
 		fmt.Fprintf(b, " | failed_pages: %s", flat(failed))
 	}
+	cached(b, doc)
 	b.WriteString("\n")
 	for i, r := range results {
 		m := r.(map[string]any)
@@ -106,7 +107,16 @@ func header(b *strings.Builder, doc map[string]any) {
 	if n, ok := doc["next_offset"]; ok {
 		parts = append(parts, fmt.Sprintf("next_offset %v", n))
 	}
-	b.WriteString("# " + strings.Join(parts, " | ") + "\n")
+	b.WriteString("# " + strings.Join(parts, " | "))
+	cached(b, doc)
+	b.WriteString("\n")
+}
+
+// cached appends " | cached <stored_at>" for answers from the cache (C-5).
+func cached(b *strings.Builder, doc map[string]any) {
+	if c, ok := doc["cache"].(map[string]any); ok {
+		fmt.Fprintf(b, " | cached %v", c["stored_at"])
+	}
 }
 
 func list(v any) []any {

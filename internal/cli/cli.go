@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/RustyRaptor/searxng-cli/internal/cache"
 	"github.com/RustyRaptor/searxng-cli/internal/doc"
 	"github.com/RustyRaptor/searxng-cli/internal/extract"
 	"github.com/RustyRaptor/searxng-cli/internal/fetch"
@@ -44,6 +45,10 @@ Read options: --max-chars 12000 (Unicode characters per call)
                               next_offset is the value for the next call
 Search output: --fields LIST keeps only those result fields
                 (title,url,content,publishedDate,engines,score,category)
+Cache (off by default): --cache (or SEARXNG_CACHE=1), --no-cache (wins),
+        --cache-ttl 1h (max 168h); answers with engine errors or failed
+        pages are not cached; cached output has cache.hit and stored_at.
+        searxng cache status | cache clear
 Global: --url (or SEARXNG_URL; default http://localhost:8080), --output,
         --format json|toon|lines (or SEARXNG_FORMAT; default json):
           json  one line (--pretty indents), toon  TOON v4.4 with tabular
@@ -57,7 +62,8 @@ type options struct {
 	categories, engines, detail, fields, format      string
 	category                                         string
 	limit, page, pages, maxChars, offset             int
-	outline, pretty, strict                          bool
+	outline, pretty, strict, cache, noCache          bool
+	cacheTTL                                         time.Duration
 }
 
 func firstOr(pos []string) string {
@@ -117,6 +123,8 @@ func Run(args []string, out, errOut io.Writer) int {
 		}
 	case "engines":
 		result, err = engines(o)
+	case "cache":
+		result, err = cacheCommand(o, pos[1])
 	}
 	if err != nil {
 		return fail(err.Error())
@@ -181,6 +189,9 @@ func parse(args []string) (options, []string, error) {
 	fs.StringVar(&o.fields, "fields", "", "Comma-separated result fields to keep")
 	fs.BoolVar(&o.pretty, "pretty", false, "Indent JSON output")
 	fs.BoolVar(&o.strict, "strict", false, "Exit 2 when a search returns no results")
+	fs.BoolVar(&o.cache, "cache", false, "Use the persistent cache (or SEARXNG_CACHE=1)")
+	fs.BoolVar(&o.noCache, "no-cache", false, "Never use the cache (wins over --cache)")
+	fs.DurationVar(&o.cacheTTL, "cache-ttl", defaultCacheTTL, "Maximum age of cached entries (up to 168h)")
 	fs.StringVar(&o.category, "category", "", "engines: only this category")
 	fs.StringVar(&o.format, "format", "", "json, toon or lines (default SEARXNG_FORMAT, else json)")
 	fs.StringVar(&o.safe, "safesearch", "0", "0, 1, or 2")
@@ -206,12 +217,12 @@ func parse(args []string) (options, []string, error) {
 		}
 	}
 	if err := fs.Parse(append(flags, positionals...)); err != nil {
-		return o, nil, fmt.Errorf("invalid arguments")
+		return o, nil, fmt.Errorf("invalid arguments: %v", err)
 	}
 	pos := fs.Args()
-	args1 := map[string]int{"search": 1, "read": 1, "doctor": 0, "engines": 0}
+	args1 := map[string]int{"search": 1, "read": 1, "doctor": 0, "engines": 0, "cache": 1}
 	if n, ok := args1[firstOr(pos)]; !ok || len(pos) != n+1 {
-		return o, nil, fmt.Errorf("expected search QUERY, read URL, doctor or engines")
+		return o, nil, fmt.Errorf("expected search QUERY, read URL, doctor, engines or cache status|clear")
 	}
 	if o.limit < 1 || o.limit > 100 || o.page < 1 || o.maxChars < 1 || o.offset < 0 {
 		return o, nil, fmt.Errorf("limit must be 1..100; page and max-chars must be positive; offset must not be negative")
@@ -240,6 +251,9 @@ func parse(args []string) (options, []string, error) {
 	if !slices.Contains(formats, o.format) {
 		return o, nil, fmt.Errorf("invalid format %q (json, toon or lines)", o.format)
 	}
+	if o.cacheTTL < time.Second || o.cacheTTL > maxCacheTTL {
+		return o, nil, fmt.Errorf("cache-ttl must be between 1s and %s", maxCacheTTL)
+	}
 	if o.pages < 1 || o.pages > 5 {
 		return o, nil, fmt.Errorf("pages must be 1..5")
 	}
@@ -257,9 +271,31 @@ func search(o options, query string) (*searx.Result, error) {
 	if _, err := searx.SearchURL(o.base, p); err != nil {
 		return nil, err // invalid instance URL: report before any request
 	}
-	res, err := searx.Search(o.base, p, o.pages, o.limit)
+	c, err := openCache(o)
 	if err != nil {
 		return nil, err
+	}
+	// The key covers everything that changes the upstream answer; view
+	// flags (--fields, --format, --pretty) do not (C-3).
+	key := cache.Key("search", o.base, query, fmt.Sprint(o.page), fmt.Sprint(o.pages), fmt.Sprint(o.limit),
+		o.language, o.safe, o.timeRange, p.Categories, p.Engines, o.detail)
+	var res *searx.Result
+	if c != nil {
+		var cached searx.Result
+		if stored, ok := c.Get(key, &cached); ok {
+			res = &cached
+			res.Cache = label(stored)
+		}
+	}
+	if res == nil {
+		if res, err = searx.Search(o.base, p, o.pages, o.limit); err != nil {
+			return nil, err
+		}
+		// Incomplete answers are not cached (C-6). A failed cache write
+		// never fails the search.
+		if c != nil && len(res.EngineErrors) == 0 && len(res.FailedPages) == 0 {
+			_ = c.Put(key, res)
+		}
 	}
 	if o.fields != "" {
 		res.SelectFields(strings.Split(searx.List(o.fields), ","))
@@ -268,16 +304,16 @@ func search(o options, query string) (*searx.Result, error) {
 }
 
 func read(o options, target string) (any, error) {
-	resp, err := fetch.Get(target)
+	data, stored, err := loadPage(o, target)
 	if err != nil {
 		return nil, err
 	}
-	page, err := extract.Extract(resp.Body, resp.ContentType, resp.FinalURL)
-	if err != nil {
-		return nil, err
-	}
+	page := &data.Page
 	d := doc.New(page.Text)
-	result := map[string]any{"url": resp.FinalURL, "requested_url": target, "chars_total": utf8.RuneCountInString(d.Text)}
+	result := map[string]any{"url": data.FinalURL, "requested_url": target, "chars_total": utf8.RuneCountInString(d.Text)}
+	if !stored.IsZero() {
+		result["cache"] = label(stored)
+	}
 	switch {
 	case o.outline:
 		result["outline"] = append([]doc.Heading{}, d.Headings...)
@@ -302,7 +338,7 @@ func read(o options, target string) (any, error) {
 	}
 	fields := map[string]string{
 		"title": page.Title, "byline": page.Byline, "site_name": page.SiteName,
-		"canonical_url": page.CanonicalURL, "content_type": extract.MediaType(resp.ContentType),
+		"canonical_url": page.CanonicalURL, "content_type": extract.MediaType(data.ContentType),
 	}
 	for k, v := range fields {
 		if v != "" {
@@ -315,4 +351,33 @@ func read(o options, target string) (any, error) {
 		}
 	}
 	return result, nil
+}
+
+// loadPage fetches and extracts target, or takes it from the cache; the
+// returned time is when a cached copy was stored (zero when fetched now).
+func loadPage(o options, target string) (*pageData, time.Time, error) {
+	c, err := openCache(o)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	key := cache.Key("read", target)
+	if c != nil {
+		var cached pageData
+		if stored, ok := c.Get(key, &cached); ok {
+			return &cached, stored, nil
+		}
+	}
+	resp, err := fetch.Get(target)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	page, err := extract.Extract(resp.Body, resp.ContentType, resp.FinalURL)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	data := &pageData{FinalURL: resp.FinalURL, ContentType: resp.ContentType, Page: *page}
+	if c != nil {
+		_ = c.Put(key, data) // a failed cache write never fails the read
+	}
+	return data, time.Time{}, nil
 }
