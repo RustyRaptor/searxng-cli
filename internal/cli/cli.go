@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/RustyRaptor/searxng-cli/internal/extract"
 	"github.com/RustyRaptor/searxng-cli/internal/fetch"
@@ -162,14 +163,30 @@ func read(o options, target string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	text, err := extract.Text(resp.Body, resp.ContentType, resp.FinalURL)
+	page, err := extract.Extract(resp.Body, resp.ContentType, resp.FinalURL)
 	if err != nil {
 		return nil, err
 	}
+	text := page.Text
 	runes := []rune(text)
 	truncated := len(runes) > o.maxChars
 	if truncated {
 		text = string(runes[:o.maxChars])
 	}
-	return map[string]any{"url": target, "text": text, "truncated": truncated}, nil
+	result := map[string]any{"url": resp.FinalURL, "requested_url": target, "text": text, "truncated": truncated, "chars_total": len(runes)}
+	fields := map[string]string{
+		"title": page.Title, "byline": page.Byline, "site_name": page.SiteName,
+		"canonical_url": page.CanonicalURL, "content_type": extract.MediaType(resp.ContentType),
+	}
+	for k, v := range fields {
+		if v != "" {
+			result[k] = v
+		}
+	}
+	for k, v := range map[string]time.Time{"published": page.Published, "modified": page.Modified} {
+		if !v.IsZero() {
+			result[k] = v.Format(time.RFC3339)
+		}
+	}
+	return result, nil
 }
