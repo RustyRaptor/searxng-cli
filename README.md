@@ -12,7 +12,7 @@ Requires Go 1.27.4 or newer to build. The resulting binary needs no Go toolchain
 git clone https://github.com/RustyRaptor/searxng-cli.git
 cd searxng-cli
 go test ./...
-CGO_ENABLED=0 go build -trimpath -o bin/searxng .
+CGO_ENABLED=0 go build -trimpath -o bin/searxng ./cmd/searxng
 install -m 755 bin/searxng "$HOME/.local/bin/searxng"
 ```
 
@@ -26,8 +26,8 @@ Alternatively, build in a rootless Podman container:
 ```sh
 podman run --rm --userns keep-id --user "$(id -u):$(id -g)" \
   -e HOME=/tmp/build -e GOCACHE=/tmp/go-cache -e GOMODCACHE=/tmp/go-mod \
-  -v "$PWD:/work" -w /work docker.io/library/golang:1.27.3-alpine \
-  sh -c 'go test ./... && CGO_ENABLED=0 go build -trimpath -o bin/searxng .'
+  -v "$PWD:/work" -w /work docker.io/library/golang:1.27.4-alpine \
+  sh -c 'go test ./... && CGO_ENABLED=0 go build -trimpath -o bin/searxng ./cmd/searxng'
 ```
 
 On SELinux hosts, add the appropriate shared label (`:z`) to the volume when needed.
