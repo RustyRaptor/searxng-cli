@@ -39,6 +39,7 @@ type Result struct {
 	NumberOfResults *int64           `json:"number_of_results,omitempty"`
 	Pages           int              `json:"pages,omitempty"`        // set when more than one page was requested
 	FailedPages     []PageError      `json:"failed_pages,omitempty"` // pages that could not be fetched
+	Cache           any              `json:"cache,omitempty"`        // set when served from the cache
 }
 
 // PageError reports one result page that failed (S-3).
