@@ -19,6 +19,11 @@ type Response struct {
 	FinalURL    string // URL after redirects
 }
 
+// StatusError is a non-2xx HTTP response; the server was reachable.
+type StatusError struct{ Code int }
+
+func (e *StatusError) Error() string { return fmt.Sprintf("HTTP %d", e.Code) }
+
 // CheckURL accepts only absolute HTTP(S) URLs without embedded credentials.
 func CheckURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
@@ -53,7 +58,7 @@ func Get(target string) (*Response, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, &StatusError{Code: resp.StatusCode}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxBody+1))
 	if err != nil {

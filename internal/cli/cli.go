@@ -25,6 +25,8 @@ var Version = "dev"
 
 const usage = `Usage: searxng [--url URL] [--output FILE] search QUERY [options]
        searxng [--output FILE] read URL [--outline | --section X] [--offset N] [--max-chars N]
+       searxng [--url URL] doctor              check the instance (exit 1 if a check fails)
+       searxng [--url URL] engines [--category C]   enabled engines and categories
 Search options: --limit 5 (1..100, after merging pages), --page 1,
                 --pages 1 (1..5 consecutive pages, fetched together;
                 duplicates merged, failed pages listed in failed_pages),
@@ -33,6 +35,7 @@ Search options: --limit 5 (1..100, after merging pages), --page 1,
                 --categories LIST (e.g. it,science), --engines LIST,
                 --detail compact|full (full adds answers, infoboxes,
                 suggestions, corrections, number_of_results)
+                --strict (exit 2 when there are no results)
                 Results carry engines, score and category when known.
 Read options: --max-chars 12000 (Unicode characters per call)
               --outline       headings only: index, level, text, offset, length
@@ -52,8 +55,16 @@ Output goes to stdout; failures are always JSON on stderr with exit 1.`
 type options struct {
 	base, language, timeRange, safe, output, section string
 	categories, engines, detail, fields, format      string
+	category                                         string
 	limit, page, pages, maxChars, offset             int
-	outline, pretty                                  bool
+	outline, pretty, strict                          bool
+}
+
+func firstOr(pos []string) string {
+	if len(pos) == 0 {
+		return ""
+	}
+	return pos[0]
 }
 
 // isBool reports whether arg names a boolean flag, which takes no value.
@@ -86,10 +97,26 @@ func Run(args []string, out, errOut io.Writer) int {
 		return fail(err.Error())
 	}
 	var result any
-	if pos[0] == "search" {
-		result, err = search(o, pos[1])
-	} else {
+	code := 0
+	switch pos[0] {
+	case "search":
+		var res *searx.Result
+		if res, err = search(o, pos[1]); err == nil {
+			result = res
+			if o.strict && len(res.Results) == 0 {
+				code = 2
+			}
+		}
+	case "read":
 		result, err = read(o, pos[1])
+	case "doctor":
+		report := doctor(o)
+		result = report
+		if !report.OK {
+			code = 1
+		}
+	case "engines":
+		result, err = engines(o)
 	}
 	if err != nil {
 		return fail(err.Error())
@@ -116,7 +143,7 @@ func Run(args []string, out, errOut io.Writer) int {
 	} else if _, err = out.Write(encoded); err != nil {
 		return fail("output failed")
 	}
-	return 0
+	return code
 }
 
 func wantsHelp(args []string) bool {
@@ -153,6 +180,8 @@ func parse(args []string) (options, []string, error) {
 	fs.StringVar(&o.detail, "detail", "compact", "compact or full")
 	fs.StringVar(&o.fields, "fields", "", "Comma-separated result fields to keep")
 	fs.BoolVar(&o.pretty, "pretty", false, "Indent JSON output")
+	fs.BoolVar(&o.strict, "strict", false, "Exit 2 when a search returns no results")
+	fs.StringVar(&o.category, "category", "", "engines: only this category")
 	fs.StringVar(&o.format, "format", "", "json, toon or lines (default SEARXNG_FORMAT, else json)")
 	fs.StringVar(&o.safe, "safesearch", "0", "0, 1, or 2")
 	fs.IntVar(&o.maxChars, "max-chars", 12000, "Maximum extracted Unicode characters")
@@ -180,8 +209,9 @@ func parse(args []string) (options, []string, error) {
 		return o, nil, fmt.Errorf("invalid arguments")
 	}
 	pos := fs.Args()
-	if len(pos) != 2 || (pos[0] != "search" && pos[0] != "read") {
-		return o, nil, fmt.Errorf("expected search QUERY or read URL")
+	args1 := map[string]int{"search": 1, "read": 1, "doctor": 0, "engines": 0}
+	if n, ok := args1[firstOr(pos)]; !ok || len(pos) != n+1 {
+		return o, nil, fmt.Errorf("expected search QUERY, read URL, doctor or engines")
 	}
 	if o.limit < 1 || o.limit > 100 || o.page < 1 || o.maxChars < 1 || o.offset < 0 {
 		return o, nil, fmt.Errorf("limit must be 1..100; page and max-chars must be positive; offset must not be negative")
@@ -219,7 +249,7 @@ func parse(args []string) (options, []string, error) {
 	return o, pos, nil
 }
 
-func search(o options, query string) (any, error) {
+func search(o options, query string) (*searx.Result, error) {
 	p := searx.Params{
 		Query: query, Page: o.page, Language: o.language, SafeSearch: o.safe, TimeRange: o.timeRange,
 		Categories: searx.List(o.categories), Engines: searx.List(o.engines), Full: o.detail == "full",
