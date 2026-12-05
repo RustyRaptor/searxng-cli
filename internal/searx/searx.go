@@ -3,7 +3,6 @@ package searx
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"net/url"
@@ -81,10 +80,14 @@ func Search(base string, p Params, pages, limit int) (*Result, error) {
 	wg.Wait()
 	var merged *Result
 	var failed []PageError
+	var firstErr error
 	var all []map[string]any
 	for i, g := range got {
 		if g.err != nil {
 			failed = append(failed, PageError{Page: p.Page + i, Error: g.err.Error()})
+			if firstErr == nil {
+				firstErr = g.err
+			}
 			continue
 		}
 		if merged == nil {
@@ -99,7 +102,7 @@ func Search(base string, p Params, pages, limit int) (*Result, error) {
 		all = append(all, g.res.Results...)
 	}
 	if merged == nil {
-		return nil, errors.New(failed[0].Error)
+		return nil, firstErr // keeps its type (e.g. *fetch.StatusError)
 	}
 	merged.Page, merged.FailedPages = p.Page, failed
 	if pages > 1 {
@@ -274,4 +277,40 @@ func (r *Result) SelectFields(fields []string) {
 		}
 		r.Results[i] = kept
 	}
+}
+
+// Config is the part of SearXNG's /config used by doctor and engines.
+type Config struct {
+	Version    string   `json:"version"`
+	Categories []string `json:"categories"`
+	Engines    []Engine `json:"engines"`
+}
+
+// Engine is one engine from /config.
+type Engine struct {
+	Name             string   `json:"name"`
+	Shortcut         string   `json:"shortcut"`
+	Categories       []string `json:"categories"`
+	Enabled          bool     `json:"enabled"`
+	Paging           bool     `json:"paging"`
+	TimeRangeSupport bool     `json:"time_range_support"`
+}
+
+// GetConfig fetches and decodes base's /config.
+func GetConfig(base string) (*Config, error) {
+	u, err := fetch.CheckURL(base)
+	if err != nil {
+		return nil, err
+	}
+	u.Path = strings.TrimRight(u.Path, "/") + "/config"
+	u.RawQuery = ""
+	resp, err := fetch.Get(u.String())
+	if err != nil {
+		return nil, err
+	}
+	var c Config
+	if err = json.Unmarshal(resp.Body, &c); err != nil {
+		return nil, fmt.Errorf("invalid JSON from /config")
+	}
+	return &c, nil
 }

@@ -14,14 +14,15 @@ import (
 // alphabetically. Read documents lead with the URL, result rows with the title.
 var (
 	topOrder = []string{
-		"query", "page", "pages", "url", "requested_url", "canonical_url", "title", "byline", "site_name",
+		"ok", "query", "page", "pages", "url", "requested_url", "canonical_url", "title", "byline", "site_name",
 		"published", "modified", "content_type", "chars_total", "cache", "section", "outline", "text",
 		"truncated", "next_offset", "results", "engine_errors", "failed_pages", "answers", "infoboxes",
-		"suggestions", "corrections", "number_of_results",
+		"suggestions", "corrections", "number_of_results", "version", "engines_enabled", "checks",
+		"categories", "engines",
 	}
 	rowOrder = []string{
-		"index", "level", "page", "title", "text", "url", "content", "publishedDate", "engines", "score",
-		"category", "offset", "length", "error",
+		"name", "shortcut", "ok", "detail", "index", "level", "page", "title", "text", "url", "content", "publishedDate", "engines", "score",
+		"category", "categories", "paging", "time_range_support", "offset", "length", "error",
 	}
 )
 
