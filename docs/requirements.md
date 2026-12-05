@@ -1,6 +1,6 @@
 # searxng-cli: System Requirements
 
-Status: **draft for review** (2026-12-04). Companion documents: [architecture.md](architecture.md), [implementation-plan.md](implementation-plan.md).
+Status: **approved** 2026-12-05 (decisions D1–D8 as recommended; TOON output added as O-5/O-6). Companion documents: [architecture.md](architecture.md), [implementation-plan.md](implementation-plan.md).
 
 ## 1. Purpose
 
@@ -55,6 +55,8 @@ IDs are referenced by tests and commits. **Must** = this release; **Should** = t
 | O-2 | `--format lines` gives a token-light text format: one header line, then per result one line `n<TAB>title<TAB>url<TAB>meta` and an indented snippet line. For `read`, the Markdown text with a short header. | Must |
 | O-3 | `--output FILE` keeps today's guarantees (atomic, mode 0600, no symlinks) for every format. | Must (existing) |
 | O-4 | Errors stay JSON on stderr with exit 1. `--strict` makes an empty result list exit **2**. Default behaviour for empty results is unchanged (exit 0). | Must |
+| O-5 | `--format toon` writes [TOON](https://github.com/toon-format/spec) (Token-Oriented Object Notation, spec **v4.4**) for `search`, `read`, `read --outline`, `doctor`, `engines` and `cache status`. It encodes the same data as the JSON output (decoding it gives the JSON document back, apart from the two rules below). So the agent reads the field names once instead of on every result, search results and outlines **always use TOON's tabular form** (`results[N]{title,url,…}:` then one row per result): every row has the same keys, a missing value is `null`, and `engines` is one space-separated string (`"google bing"`). Works with `--fields`, `--output`, `--detail` and the cache label (C-5). | Must |
+| O-6 | `SEARXNG_FORMAT` (`json`, `toon`, `lines`) sets the default format for the environment, e.g. `toon` for agents in `~/.claude/settings.json`; `--format` on the command line wins. Errors on stderr stay JSON whatever the format, so failures are parsed one way. | Should |
 
 ### 3.4 Persistent cache (opt-in)
 
@@ -64,7 +66,7 @@ IDs are referenced by tests and commits. **Must** = this release; **Should** = t
 | C-2 | Stores successful `search` and `read` results under `$XDG_CACHE_HOME/searxng-cli/` (fallback `~/.cache/searxng-cli/`), directory 0700, files 0600, written atomically. | Must |
 | C-3 | Key = SHA-256 of command, instance URL and all parameters that change the upstream request. Output-only flags (`--format`, `--fields`, `--pretty`, `--section`, `--offset`, `--outline`) don't change the key, so reading another section of a cached page doesn't refetch it. | Must |
 | C-4 | Entries expire after `--cache-ttl` (default **1h**, maximum 7 days). Expired entries are never returned. | Must |
-| C-5 | Cached output is labelled: `"cache":{"hit":true,"stored_at":"<RFC 3339>"}` (JSON) or a header note (lines). | Must |
+| C-5 | Cached output is labelled: `"cache":{"hit":true,"stored_at":"<RFC 3339>"}` (JSON and TOON) or a header note (lines). | Must |
 | C-6 | Results with engine failures, partial page failures or errors are **not** cached. | Must |
 | C-7 | Size cap (default 100 MB); the oldest entries are removed when exceeded. `searxng cache status` and `searxng cache clear` manage it. | Must |
 
@@ -79,7 +81,7 @@ IDs are referenced by tests and commits. **Must** = this release; **Should** = t
 
 | ID | Requirement | Priority |
 |---|---|---|
-| K-1 | `skills/searxng/SKILL.md` teaches the progressive workflow: scan titles (`--fields title,url`), widen with snippets, check `engines`/`score`/`engine_errors`, `read --outline`, then `--section`/`--offset`, and cite `url` (final). Stays under ~80 lines. | Must |
+| K-1 | `skills/searxng/SKILL.md` teaches the progressive workflow: scan titles (`--fields title,url`, TOON or lines for the fewest tokens), widen with snippets, check `engines`/`score`/`engine_errors`, `read --outline`, then `--section`/`--offset`, and cite `url` (final). Stays under ~80 lines. | Must |
 
 ## 4. Non-functional requirements
 
@@ -89,7 +91,7 @@ IDs are referenced by tests and commits. **Must** = this release; **Should** = t
 | N-2 | **Backward compatible** command lines: every existing command and flag keeps working. Output changes are additive except O-1 (compact JSON) and R-1 (`url` becomes the final URL); both are listed in the changelog. |
 | N-3 | Security: existing protections stay (HTTP(S) only, no credentials in URLs, 30 s timeout, 10 redirects, 8 MB body limit, errors without response bodies). Page and snippet text are untrusted data. New: cache files private (C-2); PDF parsing bounded (R-8). |
 | N-4 | Performance: `--pages N` fetches pages concurrently (max 5). A cached hit answers without network access. |
-| N-5 | Dependencies: standard library first; each new module needs a reason in the PR. Planned additions: one PDF text library only. |
+| N-5 | Dependencies: standard library first; each new module needs a reason in the PR. Planned additions: one PDF text library, and `github.com/toon-format/toon-go` v1.0.1 for O-5 (the official TOON implementation: MIT, no dependencies of its own, targets spec v4.4 and runs the spec's conformance tests). |
 | N-6 | Toolchain: Go **1.27.4** or later (go1.27.3 is affected by GO-2026-6859 in `net/http`, found by `govulncheck` on 2026-12-04). |
 
 ## 5. Quality requirements (development process)
@@ -108,9 +110,11 @@ IDs are referenced by tests and commits. **Must** = this release; **Should** = t
 2. **Go development standard**: what the repo already does + TDD + the five analyzers, as the starting point for future Go projects (wiki page + `docs/` in the template).
 3. **Gitea template repo** `Emerging-Technology-Ventures/go-template` with that standard pre-wired.
 
-## 7. Open decisions (please answer in review)
+## 7. Decisions
 
-| # | Question | Recommendation |
+Decided 2026-12-05: **all as recommended**. In review, TOON output was added (O-5, O-6).
+
+| # | Question | Decision |
 |---|---|---|
 | D1 | `read` output: should `url` become the final URL (with `requested_url` added), or stay the requested URL with a new `final_url`? | `url` = final URL: agents cite `url`, so it should be the right one. |
 | D2 | Compact JSON by default (O-1)? | Yes; `--pretty` for people. |

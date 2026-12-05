@@ -1,6 +1,6 @@
 # searxng-cli: Implementation Plan
 
-Status: **draft for review** (2026-12-04). Requirements: [requirements.md](requirements.md). Architecture: [architecture.md](architecture.md).
+Status: **approved** 2026-12-05 (decisions as recommended; TOON added to P7). Requirements: [requirements.md](requirements.md). Architecture: [architecture.md](architecture.md).
 
 ## 1. Ground rules
 
@@ -21,7 +21,7 @@ Status: **draft for review** (2026-12-04). Requirements: [requirements.md](requi
 | P4 | PDF | R-6 (PDF), R-8 | yes |
 | P5 | Search signals and filters | S-1, S-2, S-5, S-8 | yes |
 | P6 | Multi-page + dedupe | S-3, S-4, N-4 | yes |
-| P7 | Output formats | O-1, O-2, O-3, S-6 | yes |
+| P7 | Output formats (JSON, TOON, lines) | O-1, O-2, O-3, O-5, O-6, S-6 | yes |
 | P8 | Health and exit codes | H-1, H-2, O-4 | yes |
 | P9 | Persistent cache (opt-in) | C-1 … C-7 | yes |
 | P10 | Docs, skill, release | K-1, N-2, Q-5 | docs + traceability test |
@@ -75,6 +75,8 @@ For each requirement, the first failing tests to write (names are the planned Go
 | S-4 | `TestDedupeNormalizesURL`, `TestDedupeUnionsEngines`, `TestDedupeStripsTrackingParams` |
 | O-1 | `TestDefaultJSONIsSingleLine`, `TestPrettyIndents` |
 | O-2 | `TestLinesFormatSearch`, `TestLinesFormatRead` |
+| O-5 | `TestTOONSearchResultsAreTabular`, `TestTOONMissingFieldIsNull`, `TestTOONEnginesJoined`, `TestTOONDecodesToJSONDocument`, `TestTOONReadOutlineIsTabular`, `TestTOONWithFields`, `TestTOONCachedLabel` |
+| O-6 | `TestFormatFromEnv`, `TestFormatFlagBeatsEnv`, `TestUnknownFormatIsError`, `TestErrorsStayJSONInTOONMode` |
 | S-6 | `TestFieldsLimitsResultKeys`, `TestUnknownFieldIsError` |
 | O-4 | `TestStrictEmptyResultsExit2`, `TestEmptyResultsExit0ByDefault` |
 | H-1 | `TestDoctorAllChecksPass`, `TestDoctorDetectsJSONDisabled403`, `TestDoctorUnreachable` |
@@ -113,6 +115,7 @@ Order inside each phase: tests for the happy path first, then errors and edge ca
 
 | Risk | Mitigation |
 |---|---|
+| TOON spec is a working draft (v4.4) and may change | Pin `toon-go` v1.0.1; round-trip tests decode our output in strict mode; bump on purpose, never automatically |
 | PDF text extraction quality varies | Fixtures from real PDFs; clear errors; `pdftotext` fallback as a later option (D3) |
 | Readability output differs between sites; Markdown rendering is heuristic | Fixture-based tests for headings/lists/tables; fallback chain (R-7) |
 | SearXNG `/config` shape differs between versions | `doctor` and `engines` tolerate missing fields; tests with two fixture versions |

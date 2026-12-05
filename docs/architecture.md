@@ -1,6 +1,6 @@
 # searxng-cli: System Architecture
 
-Status: **draft for review** (2026-12-04). Requirements: [requirements.md](requirements.md). Plan: [implementation-plan.md](implementation-plan.md).
+Status: **approved** 2026-12-05 (with TOON output added). Requirements: [requirements.md](requirements.md). Plan: [implementation-plan.md](implementation-plan.md).
 
 ## 1. Current state (upstream commit 6f86145)
 
@@ -36,7 +36,7 @@ searxng-cli/
 │   ├── extract/   # content-type dispatch: HTML → Markdown, text, JSON, PDF → Document
 │   ├── doc/       # Document model: Markdown text, heading index, sections, offsets, truncation
 │   ├── cache/     # opt-in file cache: keys, TTL, size cap, atomic private writes
-│   └── output/    # JSON (compact/pretty) and lines encoders, private --output writer
+│   └── output/    # JSON (compact/pretty), TOON and lines encoders, private --output writer
 ├── skills/searxng/SKILL.md
 ├── tools/go.mod               # pinned analyzer versions (separate module)
 ├── Makefile                   # one command per check; `make check` = everything CI runs
@@ -83,7 +83,7 @@ sequenceDiagram
   end
   S-->>C: merged, deduped results + engine_errors + failed_pages
   C->>K: store (only if no failures)
-  C-->>A: compact JSON / lines, only the requested fields
+  C-->>A: compact JSON / TOON / lines, only the requested fields
 ```
 
 - Merge keeps page order; dedupe uses the normalized URL (S-4) and unions `engines`.
@@ -111,7 +111,7 @@ The `doc.Document` is the single model for every content type: Markdown text plu
 
 Typical agent sequence (each step is a separate, small output):
 
-1. `searxng search "q" --fields title,url` → pick 2–3 URLs
+1. `searxng search "q" --fields title,url --format toon` → pick 2–3 URLs
 2. `searxng read URL --outline` → ~20 lines of headings
 3. `searxng read URL --section "Installation"` → just that part (cached if `--cache`)
 4. `searxng read URL --offset 12000` → continue only if needed
@@ -134,8 +134,11 @@ Typical agent sequence (each step is a separate, small output):
 | Format | Use | Shape |
 |---|---|---|
 | JSON (default, compact) | agents, `jq` | one line; `--pretty` indents |
+| `--format toon` | agents: fewest tokens while staying structured | TOON spec v4.4 via `github.com/toon-format/toon-go` v1.0.1. Example (real toon-go output): `query: rust async` / `engine_errors: []` / `results[2]{title,url,engines,score,publishedDate}:` then one indented, comma-separated row per result, e.g. `Tokio docs,"https://tokio.rs/",duckduckgo,1,null` |
 | `--format lines` | cheapest for agents to read | header `# query page results engine_errors [cached]`, then `n⇥title⇥url⇥engines=… score=… date=…` and an indented snippet line |
 | `--output FILE` | large results | any format, private atomic file; stdout shows only the path |
+
+All encoders take the same view model, built once in `output` after `--fields` and `--detail` are applied. The TOON encoder makes two changes so the result list always gets TOON's tabular form (O-5): every row carries every selected key (a missing value becomes `null`), and `engines` is joined into one space-separated string. Without them, one result without `publishedDate` or with an `engines` array would make the encoder fall back to the longer list form. Tests decode the TOON output again with `toon-go` (strict mode) and compare it with the JSON document, so the formats cannot drift apart. The default format comes from `--format`, else `SEARXNG_FORMAT`, else JSON (O-6). Errors are always JSON on stderr.
 
 ## 5. Development toolchain architecture
 
@@ -175,4 +178,4 @@ No test touches the network or real SearXNG. A manual smoke test against the ETV
 - The reader can reach local network addresses (it is a local tool, not a server). This stays documented, unchanged.
 - PDF parsing runs on untrusted input: bounded by body size, page count and a time limit; a parser panic is recovered and reported as an error.
 - Cache: private permissions, no symlink following, atomic writes; nothing from the cache is trusted beyond JSON decoding.
-- Supply chain: one new module (PDF); all versions pinned in `go.sum`; `govulncheck` in every `make check`.
+- Supply chain: two new modules (PDF; TOON `toon-go`, MIT, no dependencies of its own); all versions pinned in `go.sum`; `govulncheck` in every `make check`.
