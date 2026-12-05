@@ -119,8 +119,8 @@ type Infobox struct {
 	URLs    []any  `json:"urls"`
 }
 
-// resultFields are the result keys kept from SearXNG (S-1).
-var resultFields = []string{"title", "url", "content", "publishedDate", "engines", "score", "category"}
+// ResultFields are the result keys kept from SearXNG (S-1), in output order.
+var ResultFields = []string{"title", "url", "content", "publishedDate", "engines", "score", "category"}
 
 // List normalizes a comma-separated list: trimmed, no empty items.
 func List(s string) string {
@@ -160,7 +160,7 @@ func SearchURL(base string, p Params) (string, error) {
 }
 
 // Parse decodes a SearXNG JSON response, keeps at most limit results and
-// only resultFields; p.Full adds the answer blocks (S-5).
+// only ResultFields; p.Full adds the answer blocks (S-5).
 func Parse(body []byte, p Params, limit int) (*Result, error) {
 	var data struct {
 		Results     []map[string]any `json:"results"`
@@ -184,7 +184,7 @@ func Parse(body []byte, p Params, limit int) (*Result, error) {
 			break
 		}
 		r := map[string]any{}
-		for _, k := range resultFields {
+		for _, k := range ResultFields {
 			if v, ok := item[k]; ok && v != nil {
 				r[k] = v
 			}
@@ -261,4 +261,17 @@ func Dedupe(results []map[string]any) []map[string]any {
 		}
 	}
 	return out
+}
+
+// SelectFields keeps only the named keys in every result (S-6).
+func (r *Result) SelectFields(fields []string) {
+	for i, item := range r.Results {
+		kept := make(map[string]any, len(fields))
+		for _, f := range fields {
+			if v, ok := item[f]; ok {
+				kept[f] = v
+			}
+		}
+		r.Results[i] = kept
+	}
 }

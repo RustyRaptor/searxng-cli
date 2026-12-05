@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -38,15 +39,21 @@ Read options: --max-chars 12000 (Unicode characters per call)
               --section X     one section: outline index or heading text
               --offset N      start at character N; when more text remains,
                               next_offset is the value for the next call
-Global: --url (or SEARXNG_URL; default http://localhost:8080), --output, --version
+Search output: --fields LIST keeps only those result fields
+                (title,url,content,publishedDate,engines,score,category)
+Global: --url (or SEARXNG_URL; default http://localhost:8080), --output,
+        --format json|toon|lines (or SEARXNG_FORMAT; default json):
+          json  one line (--pretty indents), toon  TOON v4.4 with tabular
+          results, lines  header + one line per result / Markdown text
+        --version
 Flags may appear before or after the query. Use -- before dash-prefixed queries.
-Success JSON goes to stdout; failures return JSON on stderr and exit 1.`
+Output goes to stdout; failures are always JSON on stderr with exit 1.`
 
 type options struct {
 	base, language, timeRange, safe, output, section string
-	categories, engines, detail                      string
+	categories, engines, detail, fields, format      string
 	limit, page, pages, maxChars, offset             int
-	outline                                          bool
+	outline, pretty                                  bool
 }
 
 // isBool reports whether arg names a boolean flag, which takes no value.
@@ -87,7 +94,15 @@ func Run(args []string, out, errOut io.Writer) int {
 	if err != nil {
 		return fail(err.Error())
 	}
-	encoded, err := output.JSON(result)
+	var encoded []byte
+	switch o.format {
+	case "toon":
+		encoded, err = output.TOON(result)
+	case "lines":
+		encoded, err = output.Lines(result)
+	default:
+		encoded, err = output.JSON(result, o.pretty)
+	}
 	if err != nil {
 		return fail("cannot encode output")
 	}
@@ -136,6 +151,9 @@ func parse(args []string) (options, []string, error) {
 	fs.StringVar(&o.categories, "categories", "", "Comma-separated SearXNG categories")
 	fs.StringVar(&o.engines, "engines", "", "Comma-separated SearXNG engines")
 	fs.StringVar(&o.detail, "detail", "compact", "compact or full")
+	fs.StringVar(&o.fields, "fields", "", "Comma-separated result fields to keep")
+	fs.BoolVar(&o.pretty, "pretty", false, "Indent JSON output")
+	fs.StringVar(&o.format, "format", "", "json, toon or lines (default SEARXNG_FORMAT, else json)")
 	fs.StringVar(&o.safe, "safesearch", "0", "0, 1, or 2")
 	fs.IntVar(&o.maxChars, "max-chars", 12000, "Maximum extracted Unicode characters")
 	fs.BoolVar(&o.outline, "outline", false, "Return only the heading outline")
@@ -174,6 +192,24 @@ func parse(args []string) (options, []string, error) {
 	if o.safe != "0" && o.safe != "1" && o.safe != "2" {
 		return o, nil, fmt.Errorf("invalid safesearch")
 	}
+	for _, f := range strings.Split(searx.List(o.fields), ",") {
+		if f != "" && !slices.Contains(searx.ResultFields, f) {
+			return o, nil, fmt.Errorf("unknown field %q; fields: %s", f, strings.Join(searx.ResultFields, ","))
+		}
+	}
+	formats := []string{"json", "toon", "lines"}
+	if o.format == "" {
+		o.format = os.Getenv("SEARXNG_FORMAT")
+		if o.format != "" && !slices.Contains(formats, o.format) {
+			return o, nil, fmt.Errorf("invalid SEARXNG_FORMAT %q (json, toon or lines)", o.format)
+		}
+	}
+	if o.format == "" {
+		o.format = "json"
+	}
+	if !slices.Contains(formats, o.format) {
+		return o, nil, fmt.Errorf("invalid format %q (json, toon or lines)", o.format)
+	}
 	if o.pages < 1 || o.pages > 5 {
 		return o, nil, fmt.Errorf("pages must be 1..5")
 	}
@@ -191,7 +227,14 @@ func search(o options, query string) (any, error) {
 	if _, err := searx.SearchURL(o.base, p); err != nil {
 		return nil, err // invalid instance URL: report before any request
 	}
-	return searx.Search(o.base, p, o.pages, o.limit)
+	res, err := searx.Search(o.base, p, o.pages, o.limit)
+	if err != nil {
+		return nil, err
+	}
+	if o.fields != "" {
+		res.SelectFields(strings.Split(searx.List(o.fields), ","))
+	}
+	return res, nil
 }
 
 func read(o options, target string) (any, error) {

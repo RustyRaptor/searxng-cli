@@ -9,12 +9,15 @@ import (
 	"path/filepath"
 )
 
-// JSON encodes v as indented JSON without HTML escaping.
-func JSON(v any) ([]byte, error) {
+// JSON encodes v as one line of JSON (indented when pretty), without
+// HTML escaping.
+func JSON(v any, pretty bool) ([]byte, error) {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
+	if pretty {
+		enc.SetIndent("", "  ")
+	}
 	if err := enc.Encode(v); err != nil {
 		return nil, err
 	}
