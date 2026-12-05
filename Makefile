@@ -7,6 +7,7 @@ PKGS      := ./...
 COVER_MIN ?= 85
 GO_IMAGE  ?= docker.io/library/golang:1.27.4
 BIN       ?= bin/searxng
+VERSION   ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 MAIN      ?= ./cmd/searxng
 # Go files of this module (tools/ has none; testdata is skipped by gofmt/goimports via find).
 GOFILES    = $(shell find . -name '*.go' -not -path './.git/*' -not -path '*/testdata/*')
@@ -52,7 +53,7 @@ cover: ## Coverage of internal/ (counted across packages), fails under COVER_MIN
 check: lint vuln test race cover ## Everything CI runs
 
 build: ## Static binary in bin/
-	CGO_ENABLED=0 $(GO) build -trimpath -o $(BIN) $(MAIN)
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-X main.version=$(VERSION)" -o $(BIN) $(MAIN)
 
 clean: ## Remove build and coverage output
 	rm -rf bin coverage.out
