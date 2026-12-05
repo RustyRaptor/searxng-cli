@@ -25,7 +25,11 @@ var Version = "dev"
 const usage = `Usage: searxng [--url URL] [--output FILE] search QUERY [options]
        searxng [--output FILE] read URL [--outline | --section X] [--offset N] [--max-chars N]
 Search options: --limit 5 (1..100), --page 1, --language en,
-                --time-range day|month|year, --safesearch 0|1|2
+                --time-range day|week|month|year, --safesearch 0|1|2,
+                --categories LIST (e.g. it,science), --engines LIST,
+                --detail compact|full (full adds answers, infoboxes,
+                suggestions, corrections, number_of_results)
+                Results carry engines, score and category when known.
 Read options: --max-chars 12000 (Unicode characters per call)
               --outline       headings only: index, level, text, offset, length
               --section X     one section: outline index or heading text
@@ -37,6 +41,7 @@ Success JSON goes to stdout; failures return JSON on stderr and exit 1.`
 
 type options struct {
 	base, language, timeRange, safe, output, section string
+	categories, engines, detail                      string
 	limit, page, maxChars, offset                    int
 	outline                                          bool
 }
@@ -123,7 +128,10 @@ func parse(args []string) (options, []string, error) {
 	fs.IntVar(&o.limit, "limit", 5, "Maximum search results (1..100)")
 	fs.IntVar(&o.page, "page", 1, "Search page")
 	fs.StringVar(&o.language, "language", "en", "Search language")
-	fs.StringVar(&o.timeRange, "time-range", "", "day, month, or year")
+	fs.StringVar(&o.timeRange, "time-range", "", "day, week, month, or year")
+	fs.StringVar(&o.categories, "categories", "", "Comma-separated SearXNG categories")
+	fs.StringVar(&o.engines, "engines", "", "Comma-separated SearXNG engines")
+	fs.StringVar(&o.detail, "detail", "compact", "compact or full")
 	fs.StringVar(&o.safe, "safesearch", "0", "0, 1, or 2")
 	fs.IntVar(&o.maxChars, "max-chars", 12000, "Maximum extracted Unicode characters")
 	fs.BoolVar(&o.outline, "outline", false, "Return only the heading outline")
@@ -156,17 +164,23 @@ func parse(args []string) (options, []string, error) {
 	if o.limit < 1 || o.limit > 100 || o.page < 1 || o.maxChars < 1 || o.offset < 0 {
 		return o, nil, fmt.Errorf("limit must be 1..100; page and max-chars must be positive; offset must not be negative")
 	}
-	if o.timeRange != "" && o.timeRange != "day" && o.timeRange != "month" && o.timeRange != "year" {
+	if o.timeRange != "" && o.timeRange != "day" && o.timeRange != "week" && o.timeRange != "month" && o.timeRange != "year" {
 		return o, nil, fmt.Errorf("invalid time-range")
 	}
 	if o.safe != "0" && o.safe != "1" && o.safe != "2" {
 		return o, nil, fmt.Errorf("invalid safesearch")
 	}
+	if o.detail != "compact" && o.detail != "full" {
+		return o, nil, fmt.Errorf("invalid detail (compact or full)")
+	}
 	return o, pos, nil
 }
 
 func search(o options, query string) (any, error) {
-	p := searx.Params{Query: query, Page: o.page, Language: o.language, SafeSearch: o.safe, TimeRange: o.timeRange}
+	p := searx.Params{
+		Query: query, Page: o.page, Language: o.language, SafeSearch: o.safe, TimeRange: o.timeRange,
+		Categories: searx.List(o.categories), Engines: searx.List(o.engines), Full: o.detail == "full",
+	}
 	target, err := searx.SearchURL(o.base, p)
 	if err != nil {
 		return nil, err
