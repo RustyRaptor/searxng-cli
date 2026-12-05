@@ -200,3 +200,91 @@ func TestReadSniffsMissingContentType(t *testing.T) {
 		t.Errorf("text = %q", got["text"])
 	}
 }
+
+const markdownDoc = "# Guide\n\nIntro.\n\n## Install\n\nRun the installer.\n\n## Usage\n\nCall it with a query.\n"
+
+// R-3: --outline returns the headings only. Fails if body text is
+// included or the heading index is missing.
+func TestOutlineOmitsBody(t *testing.T) {
+	got := runRead(t, typedServer(t, "text/markdown", []byte(markdownDoc)).URL, "--outline")
+	if _, ok := got["text"]; ok {
+		t.Errorf("outline included text: %v", got["text"])
+	}
+	outline, _ := got["outline"].([]any)
+	if len(outline) != 3 {
+		t.Fatalf("outline = %v", got["outline"])
+	}
+	second, _ := outline[1].(map[string]any)
+	if second["text"] != "Install" || second["level"] != float64(2) || second["index"] != float64(2) {
+		t.Errorf("outline[1] = %v", second)
+	}
+	if got["chars_total"] != float64(len(markdownDoc)) {
+		t.Errorf("chars_total = %v", got["chars_total"])
+	}
+}
+
+// R-4: --section returns one section and says which one.
+// Fails if the whole page is returned or the section is not identified.
+func TestReadSectionFlag(t *testing.T) {
+	got := runRead(t, typedServer(t, "text/markdown", []byte(markdownDoc)).URL, "--section", "install")
+	if got["text"] != "## Install\n\nRun the installer.\n\n" {
+		t.Errorf("text = %q", got["text"])
+	}
+	section, _ := got["section"].(map[string]any)
+	if section["index"] != float64(2) || section["text"] != "Install" {
+		t.Errorf("section = %v", got["section"])
+	}
+}
+
+// R-4: a bad selector is an error that helps the agent choose.
+// Fails if it exits 0 or does not list the headings.
+func TestReadUnknownSectionListsHeadings(t *testing.T) {
+	s := typedServer(t, "text/markdown", []byte(markdownDoc))
+	var out, errs bytes.Buffer
+	if code := Run([]string{"read", s.URL, "--section", "Windows"}, &out, &errs); code != 1 {
+		t.Fatalf("exit %d", code)
+	}
+	if !strings.Contains(errs.String(), "2: Install") {
+		t.Errorf("stderr = %s", errs.String())
+	}
+}
+
+// R-5: --offset continues a long page; next_offset says where to go next.
+// Fails if the window is wrong or next_offset is missing while text remains.
+func TestReadOffsetFlag(t *testing.T) {
+	s := typedServer(t, "text/plain", []byte("0123456789"))
+	got := runRead(t, s.URL, "--offset", "3", "--max-chars", "4")
+	if got["text"] != "3456" || got["next_offset"] != float64(7) || got["truncated"] != true {
+		t.Errorf("got %v", got)
+	}
+	got = runRead(t, s.URL, "--max-chars", "4")
+	if got["next_offset"] != float64(4) {
+		t.Errorf("first window next_offset = %v", got["next_offset"])
+	}
+	got = runRead(t, s.URL, "--offset", "7", "--max-chars", "4")
+	if _, ok := got["next_offset"]; ok || got["text"] != "789" || got["truncated"] != false {
+		t.Errorf("last window: %v", got)
+	}
+}
+
+// R-3: boolean flags take no value, wherever they appear.
+// Fails if "--outline URL" swallows the URL as the flag's value.
+func TestBoolFlagBeforeURL(t *testing.T) {
+	s := typedServer(t, "text/markdown", []byte(markdownDoc))
+	got := runRead(t, "--outline", s.URL)
+	if _, ok := got["outline"]; !ok {
+		t.Errorf("got %v", got)
+	}
+}
+
+// R-3, R-4, R-5: agents discover flags from --help.
+// Fails if a progressive-reading flag is missing from the help text.
+func TestHelpListsReadFlags(t *testing.T) {
+	var out bytes.Buffer
+	Run([]string{"--help"}, &out, &bytes.Buffer{})
+	for _, flag := range []string{"--outline", "--section", "--offset", "next_offset"} {
+		if !strings.Contains(out.String(), flag) {
+			t.Errorf("help lacks %s", flag)
+		}
+	}
+}
