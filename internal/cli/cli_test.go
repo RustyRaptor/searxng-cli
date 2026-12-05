@@ -13,7 +13,10 @@ import (
 	"testing"
 )
 
-// Catches missing query encoding, dropped filters, excessive output, or missing engine errors.
+// N-2: the tests in this file are the original upstream tests, kept
+// unchanged since the fork, so the command lines they use keep working.
+
+// S-7. Catches missing query encoding, dropped filters, excessive output, or missing engine errors.
 func TestSearchEncodesFiltersAndLimitsResults(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/search" {
