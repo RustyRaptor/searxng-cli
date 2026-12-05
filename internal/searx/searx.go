@@ -3,9 +3,14 @@ package searx
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/RustyRaptor/searxng-cli/internal/fetch"
 )
@@ -33,6 +38,78 @@ type Result struct {
 	Suggestions     []any            `json:"suggestions,omitempty"`
 	Corrections     []any            `json:"corrections,omitempty"`
 	NumberOfResults *int64           `json:"number_of_results,omitempty"`
+	Pages           int              `json:"pages,omitempty"`        // set when more than one page was requested
+	FailedPages     []PageError      `json:"failed_pages,omitempty"` // pages that could not be fetched
+}
+
+// PageError reports one result page that failed (S-3).
+type PageError struct {
+	Page  int    `json:"page"`
+	Error string `json:"error"`
+}
+
+// Search fetches result pages p.Page .. p.Page+pages-1 concurrently,
+// merges them in page order, removes duplicates (S-4) and keeps at most
+// limit results. Failed pages are reported in FailedPages; if every page
+// fails, the first error is returned.
+func Search(base string, p Params, pages, limit int) (*Result, error) {
+	type page struct {
+		res *Result
+		err error
+	}
+	got := make([]page, pages)
+	var wg sync.WaitGroup
+	for i := range pages {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			pp := p
+			pp.Page = p.Page + i
+			target, err := SearchURL(base, pp)
+			if err != nil {
+				got[i].err = err
+				return
+			}
+			resp, err := fetch.Get(target)
+			if err != nil {
+				got[i].err = err
+				return
+			}
+			got[i].res, got[i].err = Parse(resp.Body, pp, math.MaxInt)
+		}()
+	}
+	wg.Wait()
+	var merged *Result
+	var failed []PageError
+	var all []map[string]any
+	for i, g := range got {
+		if g.err != nil {
+			failed = append(failed, PageError{Page: p.Page + i, Error: g.err.Error()})
+			continue
+		}
+		if merged == nil {
+			merged = g.res
+		} else {
+			for _, e := range g.res.EngineErrors {
+				if !slices.ContainsFunc(merged.EngineErrors, func(x any) bool { return fmt.Sprint(x) == fmt.Sprint(e) }) {
+					merged.EngineErrors = append(merged.EngineErrors, e)
+				}
+			}
+		}
+		all = append(all, g.res.Results...)
+	}
+	if merged == nil {
+		return nil, errors.New(failed[0].Error)
+	}
+	merged.Page, merged.FailedPages = p.Page, failed
+	if pages > 1 {
+		merged.Pages = pages
+	}
+	merged.Results = Dedupe(all)
+	if len(merged.Results) > limit {
+		merged.Results = merged.Results[:limit]
+	}
+	return merged, nil
 }
 
 // Infobox is the citable part of a SearXNG infobox.
@@ -129,4 +206,59 @@ func Parse(body []byte, p Params, limit int) (*Result, error) {
 		}
 	}
 	return res, nil
+}
+
+// NormalizeURL returns the form of raw used to detect duplicates (S-4):
+// lower-case scheme and host, no default port, no fragment, no trailing
+// "/", no tracking parameters (utm_*, fbclid, gclid), sorted query.
+func NormalizeURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return raw
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	if port := u.Port(); port != "" && !(u.Scheme == "http" && port == "80") && !(u.Scheme == "https" && port == "443") {
+		host += ":" + port
+	}
+	u.Host = host
+	u.Fragment, u.RawFragment = "", ""
+	u.Path = strings.TrimRight(u.Path, "/")
+	u.RawPath = ""
+	q := u.Query()
+	for k := range q {
+		if strings.HasPrefix(strings.ToLower(k), "utm_") || k == "fbclid" || k == "gclid" {
+			q.Del(k)
+		}
+	}
+	u.RawQuery = q.Encode() // sorted by key
+	return u.String()
+}
+
+// Dedupe removes results whose normalized URL was seen before, keeping
+// the first and adding the duplicate's engines to it.
+func Dedupe(results []map[string]any) []map[string]any {
+	seen := map[string]map[string]any{}
+	out := make([]map[string]any, 0, len(results))
+	for _, r := range results {
+		u, _ := r["url"].(string)
+		key := NormalizeURL(u)
+		first, dup := seen[key]
+		if !dup || u == "" {
+			seen[key] = r
+			out = append(out, r)
+			continue
+		}
+		engines, _ := first["engines"].([]any)
+		more, _ := r["engines"].([]any)
+		for _, e := range more {
+			if !slices.Contains(engines, e) {
+				engines = append(engines, e)
+			}
+		}
+		if engines != nil {
+			first["engines"] = engines
+		}
+	}
+	return out
 }

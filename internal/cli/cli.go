@@ -24,7 +24,10 @@ var Version = "dev"
 
 const usage = `Usage: searxng [--url URL] [--output FILE] search QUERY [options]
        searxng [--output FILE] read URL [--outline | --section X] [--offset N] [--max-chars N]
-Search options: --limit 5 (1..100), --page 1, --language en,
+Search options: --limit 5 (1..100, after merging pages), --page 1,
+                --pages 1 (1..5 consecutive pages, fetched together;
+                duplicates merged, failed pages listed in failed_pages),
+                --language en,
                 --time-range day|week|month|year, --safesearch 0|1|2,
                 --categories LIST (e.g. it,science), --engines LIST,
                 --detail compact|full (full adds answers, infoboxes,
@@ -42,7 +45,7 @@ Success JSON goes to stdout; failures return JSON on stderr and exit 1.`
 type options struct {
 	base, language, timeRange, safe, output, section string
 	categories, engines, detail                      string
-	limit, page, maxChars, offset                    int
+	limit, page, pages, maxChars, offset             int
 	outline                                          bool
 }
 
@@ -127,6 +130,7 @@ func parse(args []string) (options, []string, error) {
 	fs.StringVar(&o.output, "output", "", "Save JSON privately to a file")
 	fs.IntVar(&o.limit, "limit", 5, "Maximum search results (1..100)")
 	fs.IntVar(&o.page, "page", 1, "Search page")
+	fs.IntVar(&o.pages, "pages", 1, "Number of consecutive result pages (1..5)")
 	fs.StringVar(&o.language, "language", "en", "Search language")
 	fs.StringVar(&o.timeRange, "time-range", "", "day, week, month, or year")
 	fs.StringVar(&o.categories, "categories", "", "Comma-separated SearXNG categories")
@@ -170,6 +174,9 @@ func parse(args []string) (options, []string, error) {
 	if o.safe != "0" && o.safe != "1" && o.safe != "2" {
 		return o, nil, fmt.Errorf("invalid safesearch")
 	}
+	if o.pages < 1 || o.pages > 5 {
+		return o, nil, fmt.Errorf("pages must be 1..5")
+	}
 	if o.detail != "compact" && o.detail != "full" {
 		return o, nil, fmt.Errorf("invalid detail (compact or full)")
 	}
@@ -181,15 +188,10 @@ func search(o options, query string) (any, error) {
 		Query: query, Page: o.page, Language: o.language, SafeSearch: o.safe, TimeRange: o.timeRange,
 		Categories: searx.List(o.categories), Engines: searx.List(o.engines), Full: o.detail == "full",
 	}
-	target, err := searx.SearchURL(o.base, p)
-	if err != nil {
-		return nil, err
+	if _, err := searx.SearchURL(o.base, p); err != nil {
+		return nil, err // invalid instance URL: report before any request
 	}
-	resp, err := fetch.Get(target)
-	if err != nil {
-		return nil, err
-	}
-	return searx.Parse(resp.Body, p, o.limit)
+	return searx.Search(o.base, p, o.pages, o.limit)
 }
 
 func read(o options, target string) (any, error) {
