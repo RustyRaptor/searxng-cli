@@ -1,0 +1,22 @@
+# Runs exactly what `make check` runs locally.
+# runs-on uses the dedicated label `etv-go`: the job waits in the queue until
+# a shared ETV runner with that label is registered (no existing runner has it).
+name: check
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: etv-go
+    container:
+      image: docker.io/library/golang:1.27.4
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+      - name: make check
+        run: make check
+      - name: build
+        run: make build
